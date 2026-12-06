@@ -25,7 +25,9 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-const ROLE_NAMES = { mafia: 'Mafia', nurse: 'Nurse', cop: 'Cop', villager: 'Villager' };
+const ROLE_NAMES = { mafia: 'Mafia', nurse: 'Nurse', cop: 'Cop', sniper: 'Sniper', jester: 'Jester', villager: 'Villager' };
+// Role counts the host can set in the lobby: [min, max]
+const ROLE_LIMITS = { mafia: [1, 6], nurse: [0, 3], cop: [0, 3], sniper: [0, 3], jester: [0, 2] };
 
 // ---------- helpers ----------
 const rid = (n = 8) => crypto.randomBytes(n).toString('hex');
@@ -62,8 +64,11 @@ function createRoom() {
     phase: 'lobby', // lobby | night | day | verdict | over
     settings: {
       mafia: 1,
-      nurse: true,
-      cop: true,
+      nurse: 1,
+      cop: 1,
+      sniper: 0,
+      jester: 0,
+      sniperBullets: 1, // shots each Sniper gets for the whole game
       revealRoles: true, // reveal a player's role when they die
       deadSeeRoles: true, // dead players spectate with all roles visible
       nurseSelf: true, // nurse may save themselves
@@ -96,6 +101,8 @@ function addPlayer(room, name) {
     alive: true,
     role: null,
     copResults: [],
+    lastSave: null,
+    bullets: 0,
     clients: new Set(),
   };
   room.players.push(p);
@@ -145,33 +152,33 @@ function validateSetup(room) {
   if (n < MIN_PLAYERS) return `Need at least ${MIN_PLAYERS} players.`;
   if (s.mafia < 1) return 'Need at least 1 Mafia.';
   if (s.mafia * 2 >= n) return `Too many Mafia for ${n} players — they must be fewer than half.`;
-  if (s.mafia + (s.nurse ? 1 : 0) + (s.cop ? 1 : 0) > n) return 'Not enough players for those roles.';
+  const special = s.mafia + s.nurse + s.cop + s.sniper + s.jester;
+  if (special > n) return `Those roles need ${special} players — you have ${n}.`;
   return null;
 }
 
 function startGame(room) {
   const s = room.settings;
   const roles = [];
-  for (let i = 0; i < s.mafia; i++) roles.push('mafia');
-  if (s.nurse) roles.push('nurse');
-  if (s.cop) roles.push('cop');
+  for (const r of Object.keys(ROLE_LIMITS)) for (let i = 0; i < s[r]; i++) roles.push(r);
   while (roles.length < room.players.length) roles.push('villager');
   shuffle(roles);
   room.players.forEach((p, i) => {
     p.role = roles[i];
     p.alive = true;
     p.copResults = [];
+    p.lastSave = null;
+    p.bullets = p.role === 'sniper' ? s.sniperBullets : 0;
   });
   room.round = 0;
-  room.lastSave = null;
   room.announcement = null;
   room.verdict = null;
   room.winner = null;
   room.log = [];
   room.chat = { town: [], mafia: [], dead: [] };
   const parts = [`${s.mafia} Mafia`];
-  if (s.nurse) parts.push('1 Nurse');
-  if (s.cop) parts.push('1 Cop');
+  for (const r of ['nurse', 'cop', 'sniper', 'jester'])
+    if (s[r]) parts.push(`${s[r]} ${ROLE_NAMES[r]}${s[r] > 1 ? 's' : ''}`);
   log(room, `The game begins with ${room.players.length} players: ${parts.join(', ')}.`);
   startNight(room);
 }
@@ -179,7 +186,7 @@ function startGame(room) {
 function startNight(room) {
   room.round++;
   room.phase = 'night';
-  room.night = { mafia: {}, nurse: null, cop: null };
+  room.night = { mafia: {}, nurse: {}, cop: {}, sniper: {} };
   room.day = null;
   log(room, `🌙 Night ${room.round} falls.`);
   setTimer(room, room.settings.nightSeconds, () => resolveNight(room, true));
@@ -204,8 +211,10 @@ function mafiaTarget(room, force) {
 
 function nightReady(room) {
   if (mafiaTarget(room, false) === undefined) return false;
-  if (livingRole(room, 'nurse').length && !room.night.nurse) return false;
-  if (livingRole(room, 'cop').length && !room.night.cop) return false;
+  const n = room.night;
+  if (livingRole(room, 'nurse').some((p) => !n.nurse[p.id])) return false;
+  if (livingRole(room, 'cop').some((p) => !n.cop[p.id])) return false;
+  if (livingRole(room, 'sniper').some((p) => p.bullets > 0 && !n.sniper[p.id])) return false;
   return true;
 }
 
@@ -213,44 +222,64 @@ function resolveNight(room, force) {
   if (room.phase !== 'night') return;
   clearTimer(room);
   const n = room.night;
-  const targetId = mafiaTarget(room, force);
-  const savedId = livingRole(room, 'nurse').length ? n.nurse : null;
-  room.lastSave = savedId;
 
-  const cop = livingRole(room, 'cop')[0];
-  if (cop && n.cop) {
-    const t = findP(room, n.cop);
+  // Nurses protect their picks from every attack tonight.
+  const saved = new Set();
+  for (const nurse of livingRole(room, 'nurse')) {
+    const t = n.nurse[nurse.id] || null;
+    nurse.lastSave = t;
+    if (t) saved.add(t);
+  }
+
+  for (const cop of livingRole(room, 'cop')) {
+    const t = findP(room, n.cop[cop.id]);
     if (t) cop.copResults.push({ round: room.round, id: t.id, name: t.name, mafia: t.role === 'mafia' });
   }
 
-  let victim = null;
-  if (targetId && targetId !== savedId) {
-    victim = findP(room, targetId);
-    if (victim) victim.alive = false;
+  const attacks = []; // { target, by }
+  const mafiaId = mafiaTarget(room, force);
+  if (mafiaId) attacks.push({ target: mafiaId, by: 'mafia' });
+  for (const sniper of livingRole(room, 'sniper')) {
+    const t = n.sniper[sniper.id];
+    if (t && t !== 'hold' && sniper.bullets > 0) {
+      sniper.bullets--;
+      attacks.push({ target: t, by: 'sniper' });
+    }
   }
 
-  const ann = { round: room.round, kind: 'quiet' };
-  if (victim) {
-    ann.kind = 'killed';
-    ann.id = victim.id;
-    ann.name = victim.name;
-    ann.role = room.settings.revealRoles ? victim.role : null;
-    log(room, `☠️ ${victim.name} was killed in the night${ann.role ? ` — they were ${article(ann.role)}.` : '.'}`);
-  } else if (targetId) {
-    ann.kind = 'saved';
-    log(room, `💉 The Mafia struck, but the Nurse got there in time. Nobody died.`);
-  } else {
-    log(room, `The night passed quietly. Nobody died.`);
+  const deaths = [];
+  let blocked = false;
+  for (const a of attacks) {
+    if (saved.has(a.target)) {
+      blocked = true;
+      continue;
+    }
+    const v = findP(room, a.target);
+    if (!v) continue;
+    const existing = deaths.find((d) => d.id === v.id);
+    if (existing) {
+      if (!existing.by.includes(a.by)) existing.by.push(a.by);
+      continue;
+    }
+    deaths.push({ id: v.id, name: v.name, by: [a.by], role: room.settings.revealRoles ? v.role : null });
   }
-  room.announcement = ann;
+  for (const d of deaths) findP(room, d.id).alive = false;
+
+  room.announcement = { round: room.round, deaths, saved: blocked };
+  for (const d of deaths) {
+    const how = d.by.includes('mafia') && d.by.includes('sniper') ? 'killed by the Mafia and shot by the Sniper'
+      : d.by.includes('sniper') ? 'shot by the Sniper' : 'killed by the Mafia';
+    log(room, `${d.by.includes('sniper') ? '🎯' : '☠️'} ${d.name} was ${how}${d.role ? ` — they were ${article(d.role)}.` : '.'}`);
+  }
+  if (blocked) log(room, '💉 The Nurse saved someone from an attack.');
+  if (!deaths.length && !blocked) log(room, 'The night passed quietly. Nobody died.');
   room.night = null;
   if (checkWin(room)) return;
   startDay(room);
 }
 
 function article(role) {
-  const name = ROLE_NAMES[role];
-  return role === 'mafia' ? 'in the Mafia' : `the ${name}`.replace('the Villager', 'a Villager');
+  return role === 'mafia' ? 'in the Mafia' : `${role === 'jester' ? 'the' : 'a'} ${ROLE_NAMES[role]}`;
 }
 
 function startDay(room) {
@@ -292,6 +321,15 @@ function resolveDay(room) {
     verdict.name = p.name;
     verdict.role = room.settings.revealRoles ? p.role : null;
     log(room, `⚖️ The town voted out ${p.name}${verdict.role ? ` — they were ${article(verdict.role)}.` : '.'}`);
+    if (p.role === 'jester') {
+      room.verdict = verdict;
+      room.day = { votes, closed: true };
+      room.winner = 'jester';
+      room.jester = { id: p.id, name: p.name };
+      room.phase = 'over';
+      log(room, `🃏 ${p.name} was the Jester — they wanted to be voted out. The Jester wins!`);
+      return;
+    }
   } else {
     verdict.reason = max === 0 ? 'Everyone skipped.' : top.length > 1 ? 'The vote was tied.' : 'Skip won the vote.';
     log(room, `⚖️ Nobody was voted out. ${verdict.reason}`);
@@ -323,8 +361,11 @@ function backToLobby(room) {
     p.role = null;
     p.alive = true;
     p.copResults = [];
+    p.lastSave = null;
+    p.bullets = 0;
   }
   room.round = 0;
+  room.jester = null;
   room.night = room.day = room.announcement = room.verdict = room.winner = null;
   room.chat = { town: [], mafia: [], dead: [] };
   room.log = [];
@@ -358,8 +399,10 @@ function handleAction(room, p, a) {
       if (room.phase !== 'lobby') return 'Game already started.';
       const s = room.settings;
       const x = a.settings || {};
-      if ('mafia' in x) s.mafia = Math.max(1, Math.min(6, parseInt(x.mafia, 10) || 1));
-      for (const k of ['nurse', 'cop', 'revealRoles', 'deadSeeRoles', 'nurseSelf', 'nurseRepeat'])
+      for (const [k, [lo, hi]] of Object.entries(ROLE_LIMITS))
+        if (k in x) s[k] = Math.max(lo, Math.min(hi, parseInt(x[k], 10) || 0));
+      if ('sniperBullets' in x) s.sniperBullets = Math.max(1, Math.min(5, parseInt(x.sniperBullets, 10) || 1));
+      for (const k of ['revealRoles', 'deadSeeRoles', 'nurseSelf', 'nurseRepeat'])
         if (k in x) s[k] = !!x[k];
       for (const k of ['nightSeconds', 'daySeconds'])
         if (k in x) s[k] = Math.max(0, Math.min(1800, parseInt(x[k], 10) || 0));
@@ -396,12 +439,21 @@ function handleAction(room, p, a) {
         room.night.mafia[p.id] = t ? t.id : undefined;
       } else if (p.role === 'nurse') {
         if (t && t.id === p.id && !room.settings.nurseSelf) return 'You can’t save yourself in this game.';
-        if (t && t.id === room.lastSave && !room.settings.nurseRepeat)
+        if (t && t.id === p.lastSave && !room.settings.nurseRepeat)
           return 'You can’t save the same person two nights in a row.';
-        room.night.nurse = t ? t.id : null;
+        if (t) room.night.nurse[p.id] = t.id;
+        else delete room.night.nurse[p.id];
       } else if (p.role === 'cop') {
         if (t && t.id === p.id) return 'You already know you’re innocent.';
-        room.night.cop = t ? t.id : null;
+        if (t) room.night.cop[p.id] = t.id;
+        else delete room.night.cop[p.id];
+      } else if (p.role === 'sniper') {
+        if (p.bullets <= 0) return 'You’re out of bullets.';
+        if (a.hold) room.night.sniper[p.id] = 'hold';
+        else if (t) {
+          if (t.id === p.id) return 'You can’t shoot yourself.';
+          room.night.sniper[p.id] = t.id;
+        } else delete room.night.sniper[p.id];
       } else return 'You have no night action.';
       if (nightReady(room)) resolveNight(room, false);
       return null;
@@ -471,7 +523,8 @@ function view(room, p) {
     hostId: room.hostId,
     deadline: room.deadline,
     now: Date.now(),
-    me: { id: p.id, name: p.name, role: p.role, alive: p.alive },
+    me: { id: p.id, name: p.name, role: p.role, alive: p.alive, bullets: p.bullets },
+    jester: room.jester || null,
     players: room.players.map((q) => ({
       id: q.id,
       name: q.name,
@@ -494,13 +547,15 @@ function view(room, p) {
     if (p.role === 'mafia' || seeAll) night.mafiaPicks = { ...n.mafia };
     if (p.role === 'mafia') night.myPick = n.mafia[p.id] || null;
     if (p.role === 'nurse') {
-      night.myPick = n.nurse;
-      if (!room.settings.nurseRepeat) night.lastSave = room.lastSave;
+      night.myPick = n.nurse[p.id] || null;
+      if (!room.settings.nurseRepeat) night.lastSave = p.lastSave;
     }
-    if (p.role === 'cop') night.myPick = n.cop;
+    if (p.role === 'cop') night.myPick = n.cop[p.id] || null;
+    if (p.role === 'sniper') night.myPick = n.sniper[p.id] || null;
     if (seeAll) {
-      night.nursePick = n.nurse;
-      night.copPick = n.cop;
+      night.nursePicks = { ...n.nurse };
+      night.copPicks = { ...n.cop };
+      night.sniperPicks = { ...n.sniper };
     }
     v.night = night;
   }
@@ -508,8 +563,9 @@ function view(room, p) {
 
   if (p.role === 'cop') v.copResults = p.copResults;
   else if (seeAll) {
-    const cop = room.players.find((q) => q.role === 'cop');
-    if (cop) v.copResults = cop.copResults;
+    v.copResults = room.players
+      .filter((q) => q.role === 'cop')
+      .flatMap((q) => q.copResults.map((r) => ({ ...r, cop: q.name })));
   }
 
   for (const ch of ['town', 'mafia', 'dead']) {

@@ -4,9 +4,13 @@ An online Mafia party game for phones. One person hosts, everyone else joins wit
 
 ## Roles
 - **🔪 Mafia** — each night, the Mafia agree on one player to kill.
-- **💉 Nurse** — each night, chooses one player to save. If the Mafia picked them, they survive.
+- **💉 Nurse** — each night, chooses one player to save from any attack (Mafia or Sniper).
 - **🕵️ Cop** — each night, investigates one player and privately learns if they're Mafia.
+- **🎯 Sniper** — on the Town's side with a limited number of bullets for the whole game. Each night they can shoot someone or hold fire. A bullet is used up even if the Nurse saves the target.
+- **🃏 Jester** — wins alone, ending the game, if the Town votes them out. Killed at night, they just lose.
 - **🧑 Villager** — no night power; find the Mafia and vote them out.
+
+Every role can be set in the lobby: 1–6 Mafia, 0–3 Nurses, 0–3 Cops, 0–3 Snipers (1–5 bullets each), 0–2 Jesters. Anyone left over is a Villager.
 
 ## How a round works
 1. **Night** — Mafia, Nurse and Cop make their picks on their phones. The night ends as soon as everyone has chosen (or when the optional timer runs out, or the host ends it).
@@ -16,7 +20,7 @@ An online Mafia party game for phones. One person hosts, everyone else joins wit
 The **Town** wins when all the Mafia are gone. The **Mafia** win when they equal or outnumber everyone else.
 
 ## Lobby options (host)
-Number of Mafia, Nurse on/off, Cop on/off, reveal roles on death, dead players spectate, Nurse self-save, Nurse repeat saves, night timer, day timer.
+How many of each role (any role except Mafia can be turned off), Sniper bullets, reveal roles on death, dead players spectate, Nurse self-save, Nurse repeat saves, night timer, day timer.
 
 Also: private Mafia chat, a Graveyard chat for the dead, reconnect on refresh, kick players, share invite link, play again with the same lobby.
 

@@ -97,6 +97,8 @@ button { font: inherit; cursor: pointer; border: none; }
 .badge.nurse { background: rgba(79,191,127,0.15); color: var(--green); border-color: rgba(79,191,127,0.45); }
 .badge.cop { background: rgba(111,140,255,0.15); color: var(--blue); border-color: rgba(111,140,255,0.45); }
 .badge.villager { color: var(--text); }
+.badge.sniper { background: rgba(240,140,60,0.15); color: #f39a52; border-color: rgba(240,140,60,0.45); }
+.badge.jester { background: rgba(190,110,240,0.15); color: #c88bf5; border-color: rgba(190,110,240,0.45); }
 .badge.host { color: var(--gold); border-color: rgba(224,177,90,0.5); }
 .x { background: none; color: var(--muted); font-size: 1.2rem; padding: 0 6px; }
 
@@ -106,6 +108,9 @@ button { font: inherit; cursor: pointer; border: none; }
 .settings .set .hint { color: var(--muted); font-size: 0.8rem; margin-top: 2px; }
 .settings select { width: auto; padding: 8px 10px; }
 .stepper { display: flex; align-items: center; gap: 8px; }
+.settings .set.off .lbl, .settings .set.off .hint { opacity: 0.5; }
+.stepper button:disabled { opacity: 0.35; cursor: not-allowed; }
+.stepper span { min-width: 30px; }
 .stepper button { width: 34px; height: 34px; border-radius: 9px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); font-size: 1.2rem; font-weight: 700; }
 .stepper span { min-width: 22px; text-align: center; font-weight: 700; }
 .toggle { position: relative; width: 48px; height: 28px; flex: none; }
@@ -126,6 +131,8 @@ button { font: inherit; cursor: pointer; border: none; }
 .role-card.mafia { border-color: rgba(201,40,62,0.6); background: linear-gradient(135deg, rgba(201,40,62,0.18), var(--panel)); }
 .role-card.nurse { border-color: rgba(79,191,127,0.5); background: linear-gradient(135deg, rgba(79,191,127,0.14), var(--panel)); }
 .role-card.cop { border-color: rgba(111,140,255,0.55); background: linear-gradient(135deg, rgba(111,140,255,0.16), var(--panel)); }
+.role-card.sniper { border-color: rgba(240,140,60,0.55); background: linear-gradient(135deg, rgba(240,140,60,0.16), var(--panel)); }
+.role-card.jester { border-color: rgba(190,110,240,0.55); background: linear-gradient(135deg, rgba(190,110,240,0.18), var(--panel)); }
 .role-card .peek { position: absolute; right: 12px; top: 10px; font-size: 0.7rem; color: var(--muted); }
 
 /* ---------- action panel ---------- */
@@ -135,6 +142,7 @@ button { font: inherit; cursor: pointer; border: none; }
 .banner.killed { border-color: rgba(201,40,62,0.6); }
 .banner.saved { border-color: rgba(79,191,127,0.5); }
 .banner.win-town { border-color: var(--gold); background: linear-gradient(180deg, rgba(224,177,90,0.18), var(--panel)); }
+.banner.win-jester { border-color: #c88bf5; background: linear-gradient(180deg, rgba(190,110,240,0.25), var(--panel)); }
 .banner.win-mafia { border-color: var(--red); background: linear-gradient(180deg, rgba(201,40,62,0.25), var(--panel)); }
 
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
