@@ -264,6 +264,7 @@ function lobbyView() {
       <summary>More options</summary>
       ${toggle('revealRoles', 'Reveal roles on death', 'Show what someone was when they die')}
       ${toggle('deadSeeRoles', 'Dead can spectate', 'Dead players see every role and night choice')}
+      ${s.jester ? toggle('jesterEndsGame', 'Jester win ends the game', 'Off: the Jester wins, but everyone else keeps playing') : ''}
       ${s.nurse ? toggle('nurseSelf', 'Nurse can save self', '') : ''}
       ${s.nurse ? toggle('nurseRepeat', 'Nurse can repeat', 'Save the same person two nights running') : ''}
       ${timerSel('nightSeconds', '🌙 Night timer', [[0, 'Off'], [30, '30 sec'], [45, '45 sec'], [60, '1 min'], [90, '1.5 min'], [120, '2 min']])}
@@ -497,12 +498,8 @@ function announcementBanner() {
   const deaths = a.deaths || [];
   const savedLine = a.saved ? '<div class="muted small" style="margin-top:6px">💉 The Nurse also saved someone from an attack.</div>' : '';
   if (deaths.length) {
-    const rows = deaths.map((d) => {
-      const shot = d.by.includes('sniper');
-      const how = d.by.length > 1 ? 'was attacked by the Mafia and shot' : shot ? 'was shot by the Sniper' : 'was killed by the Mafia';
-      return `<div style="margin:8px 0"><div class="big">${shot ? '🎯' : '☠️'} ${esc(d.name)}</div>
-        <div class="muted">${d.id === state.me.id ? 'That’s you — ' : ''}${how}. ${roleLabel(d.role)}</div></div>`;
-    }).join('');
+    const rows = deaths.map((d) => `<div style="margin:8px 0"><div class="big">☠️ ${esc(d.name)}</div>
+        <div class="muted">${d.id === state.me.id ? 'That’s you — you' : 'They'} didn’t survive the night. ${roleLabel(d.role)}</div></div>`).join('');
     return `<div class="banner killed"><div class="muted small">Last night…</div>${rows}${savedLine}</div>`;
   }
   if (a.saved)
@@ -544,6 +541,9 @@ function verdictView() {
   const tally = v.tally.length || v.skip
     ? `<ul class="tally">${v.tally.map((t) => `<li><span>${esc(t.name)}</span><b>${t.count}</b></li>`).join('')}
         ${v.skip ? `<li><span class="muted">Skip</span><b>${v.skip}</b></li>` : ''}</ul>` : '';
+  if (v.jesterWin)
+    return `<div class="banner win-jester"><div class="emoji">🃏</div><div class="big">${esc(v.name)} was the Jester!</div>
+      <div class="muted">They wanted to be voted out — the Jester wins. ${state.phase === 'over' ? '' : 'The game carries on for everyone else.'}</div>${tally}</div>`;
   if (v.kind === 'eliminated')
     return `<div class="banner killed"><div class="emoji">⚖️</div><div class="big">${esc(v.name)} was voted out</div>
       <div class="muted">${roleLabel(v.role)}</div>${tally}</div>`;
@@ -568,12 +568,13 @@ function overPanel() {
   <div class="banner win-jester">
     <div class="emoji">🃏</div>
     <div class="big">The Jester wins!</div>
-    <div class="muted">${esc(state.jester ? state.jester.name : 'The Jester')} tricked the Town into voting them out.</div>
+    <div class="muted">${esc((state.jesterWins.at(-1) || {}).name || 'The Jester')} tricked the Town into voting them out.</div>
   </div>` : `
   <div class="banner ${town ? 'win-town' : 'win-mafia'}">
     <div class="emoji">${town ? '🎉' : '🔪'}</div>
     <div class="big">${town ? 'The Town wins!' : 'The Mafia wins!'}</div>
     <div class="muted">${town ? 'Every member of the Mafia has been found.' : 'The Town can no longer outvote them.'}</div>
+    ${state.jesterWins.length ? `<div class="muted" style="margin-top:8px">🃏 Also a winner: ${esc(state.jesterWins.map((j) => j.name).join(', '))} (Jester)</div>` : ''}
   </div>`}
   <div class="spacer"></div>
   <div class="card"><h3>Who was who</h3><ul class="plist">${roles}</ul></div>

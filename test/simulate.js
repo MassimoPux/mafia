@@ -157,7 +157,8 @@ async function playGame(names, settings, strategy) {
   });
   show('Game 1 (sniper)', g1);
   assert(g1.winner === 'town', 'town should win');
-  assert(g1.log.some((l) => l.includes('shot by the Sniper')), 'sniper shot logged');
+  assert(g1.log.some((l) => /died in the night — they were in the Mafia/.test(l)), 'sniper killed a mafia member');
+  assert(!g1.log.some((l) => /Sniper|by the Mafia/.test(l) && /died|killed|shot/.test(l)), 'cause of death hidden');
 
   // 2. Mafia wins when town votes innocents (no Jester).
   const g2 = await playGame(names, { mafia: 2, nurse: 1, cop: 1, sniper: 0, jester: 0 }, {
@@ -177,6 +178,21 @@ async function playGame(names, settings, strategy) {
   });
   show('Game 3 (jester)', g3);
   assert(g3.winner === 'jester', 'jester should win');
+
+  // 3b. Jester win doesn't end the game when that's turned off.
+  let votedJester = false;
+  const g3b = await playGame(names, { mafia: 1, nurse: 0, cop: 1, sniper: 0, jester: 1, jesterEndsGame: false }, {
+    mafiaTarget: (town) => town.find((p) => true),
+    nurse: (opts) => opts[0],
+    dayTarget: (alive, roleOf) => {
+      const j = alive.find((p) => roleOf(p) === 'jester');
+      if (j && !votedJester) { votedJester = true; return j; }
+      return alive.find((p) => roleOf(p) === 'mafia');
+    },
+    check: (room) => assert(room.jesterWins.length === 1, 'jester win recorded'),
+  });
+  show('Game 3b (jester, game continues)', g3b);
+  assert(g3b.winner === 'town', 'town still wins after jester');
 
   // 4. Every optional role off: just Mafia vs Villagers.
   const g4 = await playGame(names.slice(0, 5), { mafia: 1, nurse: 0, cop: 0, sniper: 0, jester: 0 }, {

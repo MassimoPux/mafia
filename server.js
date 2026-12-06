@@ -69,6 +69,7 @@ function createRoom() {
       sniper: 0,
       jester: 0,
       sniperBullets: 1, // shots each Sniper gets for the whole game
+      jesterEndsGame: true, // false = Jester wins but the game carries on
       revealRoles: true, // reveal a player's role when they die
       deadSeeRoles: true, // dead players spectate with all roles visible
       nurseSelf: true, // nurse may save themselves
@@ -171,6 +172,7 @@ function startGame(room) {
     p.bullets = p.role === 'sniper' ? s.sniperBullets : 0;
   });
   room.round = 0;
+  room.jesterWins = [];
   room.announcement = null;
   room.verdict = null;
   room.winner = null;
@@ -263,14 +265,13 @@ function resolveNight(room, force) {
     }
     deaths.push({ id: v.id, name: v.name, by: [a.by], role: room.settings.revealRoles ? v.role : null });
   }
+  // The town only learns who died — not whether it was the Mafia or the Sniper.
+  for (const d of deaths) delete d.by;
   for (const d of deaths) findP(room, d.id).alive = false;
 
   room.announcement = { round: room.round, deaths, saved: blocked };
-  for (const d of deaths) {
-    const how = d.by.includes('mafia') && d.by.includes('sniper') ? 'killed by the Mafia and shot by the Sniper'
-      : d.by.includes('sniper') ? 'shot by the Sniper' : 'killed by the Mafia';
-    log(room, `${d.by.includes('sniper') ? '🎯' : '☠️'} ${d.name} was ${how}${d.role ? ` — they were ${article(d.role)}.` : '.'}`);
-  }
+  for (const d of deaths)
+    log(room, `☠️ ${d.name} died in the night${d.role ? ` — they were ${article(d.role)}.` : '.'}`);
   if (blocked) log(room, '💉 The Nurse saved someone from an attack.');
   if (!deaths.length && !blocked) log(room, 'The night passed quietly. Nobody died.');
   room.night = null;
@@ -322,13 +323,18 @@ function resolveDay(room) {
     verdict.role = room.settings.revealRoles ? p.role : null;
     log(room, `⚖️ The town voted out ${p.name}${verdict.role ? ` — they were ${article(verdict.role)}.` : '.'}`);
     if (p.role === 'jester') {
-      room.verdict = verdict;
-      room.day = { votes, closed: true };
-      room.winner = 'jester';
-      room.jester = { id: p.id, name: p.name };
-      room.phase = 'over';
-      log(room, `🃏 ${p.name} was the Jester — they wanted to be voted out. The Jester wins!`);
-      return;
+      verdict.jesterWin = true;
+      verdict.role = 'jester';
+      room.jesterWins.push({ id: p.id, name: p.name });
+      if (room.settings.jesterEndsGame) {
+        room.verdict = verdict;
+        room.day = { votes, closed: true };
+        room.winner = 'jester';
+        room.phase = 'over';
+        log(room, `🃏 ${p.name} was the Jester — they wanted to be voted out. The Jester wins!`);
+        return;
+      }
+      log(room, `🃏 ${p.name} was the Jester — they win! The game carries on.`);
     }
   } else {
     verdict.reason = max === 0 ? 'Everyone skipped.' : top.length > 1 ? 'The vote was tied.' : 'Skip won the vote.';
@@ -365,7 +371,7 @@ function backToLobby(room) {
     p.bullets = 0;
   }
   room.round = 0;
-  room.jester = null;
+  room.jesterWins = [];
   room.night = room.day = room.announcement = room.verdict = room.winner = null;
   room.chat = { town: [], mafia: [], dead: [] };
   room.log = [];
@@ -402,7 +408,7 @@ function handleAction(room, p, a) {
       for (const [k, [lo, hi]] of Object.entries(ROLE_LIMITS))
         if (k in x) s[k] = Math.max(lo, Math.min(hi, parseInt(x[k], 10) || 0));
       if ('sniperBullets' in x) s.sniperBullets = Math.max(1, Math.min(5, parseInt(x.sniperBullets, 10) || 1));
-      for (const k of ['revealRoles', 'deadSeeRoles', 'nurseSelf', 'nurseRepeat'])
+      for (const k of ['revealRoles', 'deadSeeRoles', 'nurseSelf', 'nurseRepeat', 'jesterEndsGame'])
         if (k in x) s[k] = !!x[k];
       for (const k of ['nightSeconds', 'daySeconds'])
         if (k in x) s[k] = Math.max(0, Math.min(1800, parseInt(x[k], 10) || 0));
@@ -524,7 +530,7 @@ function view(room, p) {
     deadline: room.deadline,
     now: Date.now(),
     me: { id: p.id, name: p.name, role: p.role, alive: p.alive, bullets: p.bullets },
-    jester: room.jester || null,
+    jesterWins: room.jesterWins || [],
     players: room.players.map((q) => ({
       id: q.id,
       name: q.name,
