@@ -25,9 +25,9 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-const ROLE_NAMES = { mafia: 'Mafia', nurse: 'Nurse', cop: 'Cop', sniper: 'Sniper', jester: 'Jester', villager: 'Villager' };
+const ROLE_NAMES = { mafia: 'Mafia', nurse: 'Nurse', cop: 'Cop', detective: 'Detective', sniper: 'Sniper', jester: 'Jester', villager: 'Villager' };
 // Role counts the host can set in the lobby: [min, max]
-const ROLE_LIMITS = { mafia: [1, 6], nurse: [0, 3], cop: [0, 3], sniper: [0, 3], jester: [0, 2] };
+const ROLE_LIMITS = { mafia: [1, 6], nurse: [0, 3], cop: [0, 3], detective: [0, 3], sniper: [0, 3], jester: [0, 2] };
 
 // ---------- helpers ----------
 const rid = (n = 8) => crypto.randomBytes(n).toString('hex');
@@ -66,6 +66,7 @@ function createRoom() {
       mafia: 1,
       nurse: 1,
       cop: 1,
+      detective: 0, // off by default
       sniper: 0,
       jester: 0,
       sniperBullets: 1, // shots each Sniper gets for the whole game
@@ -102,6 +103,7 @@ function addPlayer(room, name) {
     alive: true,
     role: null,
     copResults: [],
+    detResults: [],
     lastSave: null,
     bullets: 0,
     clients: new Set(),
@@ -168,6 +170,7 @@ function startGame(room) {
     p.role = roles[i];
     p.alive = true;
     p.copResults = [];
+    p.detResults = [];
     p.lastSave = null;
     p.bullets = p.role === 'sniper' ? s.sniperBullets : 0;
   });
@@ -179,7 +182,7 @@ function startGame(room) {
   room.log = [];
   room.chat = { town: [], mafia: [], dead: [] };
   const parts = [`${s.mafia} Mafia`];
-  for (const r of ['nurse', 'cop', 'sniper', 'jester'])
+  for (const r of ['nurse', 'cop', 'detective', 'sniper', 'jester'])
     if (s[r]) parts.push(`${s[r]} ${ROLE_NAMES[r]}${s[r] > 1 ? 's' : ''}`);
   log(room, `The game begins with ${room.players.length} players: ${parts.join(', ')}.`);
   startNight(room);
@@ -188,7 +191,7 @@ function startGame(room) {
 function startNight(room) {
   room.round++;
   room.phase = 'night';
-  room.night = { mafia: {}, nurse: {}, cop: {}, sniper: {} };
+  room.night = { mafia: {}, nurse: {}, cop: {}, detective: {}, sniper: {} };
   room.day = null;
   log(room, `🌙 Night ${room.round} falls.`);
   setTimer(room, room.settings.nightSeconds, () => resolveNight(room, true));
@@ -216,6 +219,7 @@ function nightReady(room) {
   const n = room.night;
   if (livingRole(room, 'nurse').some((p) => !n.nurse[p.id])) return false;
   if (livingRole(room, 'cop').some((p) => !n.cop[p.id])) return false;
+  if (livingRole(room, 'detective').some((p) => !n.detective[p.id])) return false;
   if (livingRole(room, 'sniper').some((p) => p.bullets > 0 && !n.sniper[p.id])) return false;
   return true;
 }
@@ -236,6 +240,24 @@ function resolveNight(room, force) {
   for (const cop of livingRole(room, 'cop')) {
     const t = findP(room, n.cop[cop.id]);
     if (t) cop.copResults.push({ round: room.round, id: t.id, name: t.name, mafia: t.role === 'mafia' });
+  }
+
+  // Detectives learn who the person they followed visited tonight.
+  // A "visit" is any night action aimed at someone: a Mafia pick, a save, an investigation, a follow, or a shot.
+  const visitOf = (q) => {
+    if (!q.alive) return null;
+    if (q.role === 'mafia') return n.mafia[q.id] || null;
+    if (q.role === 'nurse') return n.nurse[q.id] || null;
+    if (q.role === 'cop') return n.cop[q.id] || null;
+    if (q.role === 'detective') return n.detective[q.id] || null;
+    if (q.role === 'sniper') return q.bullets > 0 && n.sniper[q.id] && n.sniper[q.id] !== 'hold' ? n.sniper[q.id] : null;
+    return null;
+  };
+  for (const det of livingRole(room, 'detective')) {
+    const t = findP(room, n.detective[det.id]);
+    if (!t) continue;
+    const v = findP(room, visitOf(t));
+    det.detResults.push({ round: room.round, id: t.id, name: t.name, visited: v ? v.name : null });
   }
 
   const attacks = []; // { target, by }
@@ -367,6 +389,7 @@ function backToLobby(room) {
     p.role = null;
     p.alive = true;
     p.copResults = [];
+    p.detResults = [];
     p.lastSave = null;
     p.bullets = 0;
   }
@@ -453,6 +476,10 @@ function handleAction(room, p, a) {
         if (t && t.id === p.id) return 'You already know you’re innocent.';
         if (t) room.night.cop[p.id] = t.id;
         else delete room.night.cop[p.id];
+      } else if (p.role === 'detective') {
+        if (t && t.id === p.id) return 'You can’t follow yourself.';
+        if (t) room.night.detective[p.id] = t.id;
+        else delete room.night.detective[p.id];
       } else if (p.role === 'sniper') {
         if (p.bullets <= 0) return 'You’re out of bullets.';
         if (a.hold) room.night.sniper[p.id] = 'hold';
@@ -558,9 +585,11 @@ function view(room, p) {
     }
     if (p.role === 'cop') night.myPick = n.cop[p.id] || null;
     if (p.role === 'sniper') night.myPick = n.sniper[p.id] || null;
+    if (p.role === 'detective') night.myPick = n.detective[p.id] || null;
     if (seeAll) {
       night.nursePicks = { ...n.nurse };
       night.copPicks = { ...n.cop };
+      night.detectivePicks = { ...n.detective };
       night.sniperPicks = { ...n.sniper };
     }
     v.night = night;
@@ -572,6 +601,13 @@ function view(room, p) {
     v.copResults = room.players
       .filter((q) => q.role === 'cop')
       .flatMap((q) => q.copResults.map((r) => ({ ...r, cop: q.name })));
+  }
+
+  if (p.role === 'detective') v.detResults = p.detResults;
+  else if (seeAll) {
+    v.detResults = room.players
+      .filter((q) => q.role === 'detective')
+      .flatMap((q) => q.detResults.map((r) => ({ ...r, det: q.name })));
   }
 
   for (const ch of ['town', 'mafia', 'dead']) {

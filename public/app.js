@@ -7,6 +7,7 @@ const ROLES = {
   mafia: { name: 'Mafia', emoji: '🔪', desc: 'Each night, agree with your family on someone to kill. Blend in by day.' },
   nurse: { name: 'Nurse', emoji: '💉', desc: 'Each night, choose someone to protect from the Mafia.' },
   cop: { name: 'Cop', emoji: '🕵️', desc: 'Each night, investigate someone to learn whether they’re Mafia.' },
+  detective: { name: 'Detective', emoji: '🔎', desc: 'Each night, follow someone and learn who they visited. Work out what each visit means.' },
   sniper: { name: 'Sniper', emoji: '🎯', desc: 'You’re on the Town’s side with limited bullets. At night you may shoot someone — make it count.' },
   jester: { name: 'Jester', emoji: '🃏', desc: 'Get the Town to vote you out during the day and you win alone. Act suspicious — but not too suspicious.' },
   villager: { name: 'Villager', emoji: '🧑', desc: 'No night power. Find the Mafia and vote them out.' },
@@ -223,7 +224,7 @@ function lobbyView() {
       </select>
     </div>`;
 
-  const villagers = Math.max(0, n - s.mafia - s.nurse - s.cop - s.sniper - s.jester);
+  const villagers = Math.max(0, n - s.mafia - s.nurse - s.cop - s.detective - s.sniper - s.jester);
   const stepper = (key, label, hint, min, max) => `
     <div class="set ${s[key] ? '' : 'off'}">
       <div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div>
@@ -256,6 +257,7 @@ function lobbyView() {
     ${stepper('mafia', '🔪 Mafia', 'Agree on one kill each night', 1, 6)}
     ${stepper('nurse', '💉 Nurse', 'Saves one player each night', 0, 3)}
     ${stepper('cop', '🕵️ Cop', 'Learns if someone is Mafia', 0, 3)}
+    ${stepper('detective', '🔎 Detective', 'Learns who someone visited', 0, 3)}
     ${stepper('sniper', '🎯 Sniper', 'Town gunman with limited bullets', 0, 3)}
     ${s.sniper ? stepper('sniperBullets', '　Bullets per Sniper', 'Shots for the whole game', 1, 5) : ''}
     ${stepper('jester', '🃏 Jester', 'Wins alone if voted out', 0, 2)}
@@ -288,6 +290,7 @@ function howToPlay() {
       <summary>How to play</summary>
       <div class="rules">
         <p>🌙 <b>Night:</b> the Mafia agree on someone to kill, the Nurse picks someone to save, the Cop picks someone to investigate, and the Sniper can spend a bullet to shoot someone. Everyone else sleeps.</p>
+        <p>🔎 <b>Detective:</b> follows one player each night and learns who they visited — the Mafia visit their victim, the Nurse visits who they save, and so on. Villagers stay home.</p>
         <p>🃏 <b>Jester:</b> wins alone — and ends the game — if the Town votes them out.</p>
         <p>☀️ <b>Day:</b> find out who died, argue it out, then vote to eliminate a suspect. Most votes goes — ties or a winning Skip mean nobody does.</p>
         <p>🏆 <b>Win:</b> the Town wins when every Mafia member is gone. The Mafia win once they match or outnumber everyone else.</p>
@@ -336,6 +339,7 @@ function gameView() {
   <div class="spacer"></div>
   <div class="${fresh ? 'fade-in' : ''}">${phasePanel()}</div>
   ${copCard()}
+  ${detCard()}
   ${hostBar()}
   ${playersCard()}
   ${chatView()}
@@ -397,6 +401,7 @@ function nightPanel() {
         <li><span>🔪 Mafia</span><span>${picks.length ? picks.join('<br>') : '<span class="muted">deciding…</span>'}</span></li>
         ${spectateRole('nurse', '💉', n.nursePicks)}
         ${spectateRole('cop', '🕵️', n.copPicks)}
+        ${spectateRole('detective', '🔎', n.detectivePicks)}
         ${spectateRole('sniper', '🎯', n.sniperPicks)}
       </ul></div>`;
   }
@@ -436,6 +441,16 @@ function nightPanel() {
       .map((t) => targetBtn(t, n.myPick === t.id, checked[t.id] || '', `pick('${t.id}')`)).join('');
     return `<div class="card"><h3>Who will you investigate?</h3>
       <p class="muted small">${n.myPick ? `Investigating <b>${esc(nameOf(n.myPick))}</b>. You’ll learn the result at dawn.` : 'You’ll find out whether they’re in the Mafia.'}</p>
+      <div class="grid">${grid}</div></div>`;
+  }
+
+  if (me.role === 'detective') {
+    const seen = {};
+    for (const r of state.detResults || []) seen[r.id] = r.visited ? `Night ${r.round}: visited ${r.visited}` : `Night ${r.round}: stayed home`;
+    const grid = living.filter((t) => t.id !== me.id)
+      .map((t) => targetBtn(t, n.myPick === t.id, seen[t.id] || '', `pick('${t.id}')`)).join('');
+    return `<div class="card"><h3>Who will you follow?</h3>
+      <p class="muted small">${n.myPick ? `Following <b>${esc(nameOf(n.myPick))}</b>. At dawn you’ll learn who they visited.` : 'You’ll see who they went to see tonight — or that they stayed home.'}</p>
       <div class="grid">${grid}</div></div>`;
   }
 
@@ -591,6 +606,15 @@ function copCard() {
   return `<div class="card" style="margin-top:12px"><h3>🕵️ ${mine ? 'Your investigations' : 'Investigations'}</h3>
     <ul class="results">${res.map((r) => `<li><span>Night ${r.round}: ${r.cop ? esc(r.cop) + ' → ' : ''}${esc(r.name)}</span>
       <span class="${r.mafia ? 'guilty' : 'innocent'}">${r.mafia ? 'MAFIA' : 'Innocent'}</span></li>`).join('')}</ul></div>`;
+}
+
+function detCard() {
+  const res = state.detResults;
+  if (!res || !res.length || state.phase === 'over') return '';
+  const mine = state.me.role === 'detective';
+  return `<div class="card" style="margin-top:12px"><h3>🔎 ${mine ? 'Your stakeouts' : 'Stakeouts'}</h3>
+    <ul class="results">${res.map((r) => `<li><span>Night ${r.round}: ${r.det ? esc(r.det) + ' → ' : ''}${esc(r.name)}</span>
+      <span>${r.visited ? `visited <b>${esc(r.visited)}</b>` : '<span class="muted">stayed home</span>'}</span></li>`).join('')}</ul></div>`;
 }
 
 function hostBar() {

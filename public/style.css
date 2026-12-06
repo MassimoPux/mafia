@@ -97,6 +97,8 @@ button { font: inherit; cursor: pointer; border: none; }
 .badge.nurse { background: rgba(79,191,127,0.15); color: var(--green); border-color: rgba(79,191,127,0.45); }
 .badge.cop { background: rgba(111,140,255,0.15); color: var(--blue); border-color: rgba(111,140,255,0.45); }
 .badge.villager { color: var(--text); }
+.badge.detective { background: rgba(60,200,200,0.14); color: #5fd6d6; border-color: rgba(60,200,200,0.45); }
+.role-card.detective { border-color: rgba(60,200,200,0.5); background: linear-gradient(135deg, rgba(60,200,200,0.14), var(--panel)); }
 .badge.sniper { background: rgba(240,140,60,0.15); color: #f39a52; border-color: rgba(240,140,60,0.45); }
 .badge.jester { background: rgba(190,110,240,0.15); color: #c88bf5; border-color: rgba(190,110,240,0.45); }
 .badge.host { color: var(--gold); border-color: rgba(224,177,90,0.5); }

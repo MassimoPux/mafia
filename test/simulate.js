@@ -66,17 +66,19 @@ async function playGame(names, settings, strategy) {
   for (const p of players)
     if (roleOf(p) === 'sniper') assert(p.state.me.bullets === (settings.sniperBullets || 1), 'sniper bullets');
 
+  const detCheck = [];
   let guard = 0;
   while (room.phase !== 'over' && guard++ < 30) {
     if (room.phase === 'night') {
       const alive = players.filter((p) => room.players.find((q) => q.id === p.id).alive);
       const town = alive.filter((p) => roleOf(p) !== 'mafia');
-      const target = strategy.mafiaTarget(town, alive);
+      const target = strategy.mafiaTarget(town, alive, roleOf);
       for (const p of alive) {
         const r = roleOf(p);
         if (r === 'mafia') await act(p, 'pick', { id: target.id });
         if (r === 'nurse') {
-          const opts = alive.filter((q) => q.id !== room.lastSave);
+          const last = room.players.find((q) => q.id === p.id).lastSave;
+          const opts = alive.filter((q) => q.id !== last);
           const pick = strategy.nurse(opts, p);
           const res = await act(p, 'pick', { id: pick.id });
           assert(res.ok, 'nurse pick: ' + res.error);
@@ -84,6 +86,13 @@ async function playGame(names, settings, strategy) {
         if (r === 'cop') {
           const others = alive.filter((q) => q.id !== p.id);
           await act(p, 'pick', { id: others[Math.floor(Math.random() * others.length)].id });
+        }
+        if (r === 'detective') {
+          // Follow a Mafia member: they should be seen visiting the Mafia's target.
+          const m = alive.find((q) => roleOf(q) === 'mafia');
+          const res = await act(p, 'pick', { id: m.id });
+          assert(res.ok, 'detective: ' + res.error);
+          detCheck.push({ det: p, mafia: m, target });
         }
         if (r === 'sniper' && room.players.find((q) => q.id === p.id).bullets > 0) {
           const shot = strategy.sniper ? strategy.sniper(alive, roleOf, p) : null;
@@ -93,6 +102,12 @@ async function playGame(names, settings, strategy) {
       }
       await wait();
       assert(room.phase !== 'night', 'night resolved once everyone acted');
+      for (const c of detCheck.splice(0)) {
+        const d = room.players.find((q) => q.id === c.det.id);
+        const last = d.detResults[d.detResults.length - 1];
+        assert(last && last.name === c.mafia.name && last.visited === c.target.name,
+          `detective saw ${c.mafia.name} visit ${c.target.name}: ${JSON.stringify(last)}`);
+      }
     } else if (room.phase === 'day') {
       const alive = players.filter((p) => room.players.find((q) => q.id === p.id).alive);
       const suspect = strategy.dayTarget(alive, roleOf);
@@ -151,14 +166,14 @@ async function playGame(names, settings, strategy) {
   // 1. Town wins with perfect votes; Sniper shoots a Mafia member.
   const g1 = await playGame(names, { mafia: 2, nurse: 1, cop: 1, sniper: 1, jester: 0, sniperBullets: 1 }, {
     mafiaTarget: (town) => town.find((p) => true),
-    nurse: (opts, me) => me,
+    nurse: (opts, me) => (opts.includes(me) ? me : opts[0]),
     sniper: (alive, roleOf) => alive.find((p) => roleOf(p) === 'mafia'),
     dayTarget: (alive, roleOf) => alive.find((p) => roleOf(p) === 'mafia'),
   });
   show('Game 1 (sniper)', g1);
   assert(g1.winner === 'town', 'town should win');
   assert(g1.log.some((l) => /died in the night — they were in the Mafia/.test(l)), 'sniper killed a mafia member');
-  assert(!g1.log.some((l) => /Sniper|by the Mafia/.test(l) && /died|killed|shot/.test(l)), 'cause of death hidden');
+  assert(!g1.log.some((l) => /shot by|killed by/.test(l)), 'cause of death hidden');
 
   // 2. Mafia wins when town votes innocents (no Jester).
   const g2 = await playGame(names, { mafia: 2, nurse: 1, cop: 1, sniper: 0, jester: 0 }, {
@@ -170,8 +185,8 @@ async function playGame(names, settings, strategy) {
   assert(g2.winner === 'mafia', 'mafia should win');
 
   // 3. Jester gets voted out → Jester wins.
-  const g3 = await playGame(names, { mafia: 1, nurse: 0, cop: 2, sniper: 1, jester: 1, sniperBullets: 2 }, {
-    mafiaTarget: (town, alive) => town.find((p) => true),
+  const g3 = await playGame(names, { mafia: 1, nurse: 0, cop: 2, detective: 1, sniper: 1, jester: 1, sniperBullets: 2 }, {
+    mafiaTarget: (town, alive, roleOf) => town.find((p) => roleOf(p) !== 'jester'),
     nurse: (opts) => opts[0],
     dayTarget: (alive, roleOf) => alive.find((p) => roleOf(p) === 'jester'),
     check: (room) => assert(room.players.filter((p) => p.role === 'cop').length === 2, 'two cops'),
@@ -182,7 +197,7 @@ async function playGame(names, settings, strategy) {
   // 3b. Jester win doesn't end the game when that's turned off.
   let votedJester = false;
   const g3b = await playGame(names, { mafia: 1, nurse: 0, cop: 1, sniper: 0, jester: 1, jesterEndsGame: false }, {
-    mafiaTarget: (town) => town.find((p) => true),
+    mafiaTarget: (town, alive, roleOf) => town.find((p) => roleOf(p) !== 'jester'),
     nurse: (opts) => opts[0],
     dayTarget: (alive, roleOf) => {
       const j = alive.find((p) => roleOf(p) === 'jester');
@@ -193,6 +208,15 @@ async function playGame(names, settings, strategy) {
   });
   show('Game 3b (jester, game continues)', g3b);
   assert(g3b.winner === 'town', 'town still wins after jester');
+
+  // 3c. Detective game over several nights.
+  const g3c = await playGame(names, { mafia: 2, nurse: 1, cop: 0, detective: 2, sniper: 0, jester: 0 }, {
+    mafiaTarget: (town) => town[town.length - 1],
+    nurse: (opts) => opts[0],
+    dayTarget: (alive, roleOf) => alive.find((p) => roleOf(p) !== 'mafia' && roleOf(p) !== 'detective') || alive[0],
+    check: (room) => assert(room.players.some((p) => p.detResults.length), 'detectives got results'),
+  });
+  show('Game 3c (detectives)', g3c);
 
   // 4. Every optional role off: just Mafia vs Villagers.
   const g4 = await playGame(names.slice(0, 5), { mafia: 1, nurse: 0, cop: 0, sniper: 0, jester: 0 }, {

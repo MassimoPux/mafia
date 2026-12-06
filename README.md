@@ -6,11 +6,12 @@ An online Mafia party game for phones. One person hosts, everyone else joins wit
 - **🔪 Mafia** — each night, the Mafia agree on one player to kill.
 - **💉 Nurse** — each night, chooses one player to save from any attack (Mafia or Sniper).
 - **🕵️ Cop** — each night, investigates one player and privately learns if they're Mafia.
+- **🔎 Detective** *(off by default)* — each night, follows one player and learns who that player visited (or that they stayed home). The Mafia visit their target, the Nurse visits who they save, the Cop and Detective visit who they check, and the Sniper visits who they shoot. Villagers and Jesters never leave home.
 - **🎯 Sniper** — on the Town's side with a limited number of bullets for the whole game. Each night they can shoot someone or hold fire. A bullet is used up even if the Nurse saves the target. The morning report only says who died, never whether the Mafia or the Sniper did it.
 - **🃏 Jester** — wins if the Town votes them out. The host chooses in the lobby whether that ends the game or everyone else keeps playing. Killed at night, they just lose.
 - **🧑 Villager** — no night power; find the Mafia and vote them out.
 
-Every role can be set in the lobby: 1–6 Mafia, 0–3 Nurses, 0–3 Cops, 0–3 Snipers (1–5 bullets each), 0–2 Jesters. Anyone left over is a Villager.
+Every role can be set in the lobby: 1–6 Mafia, 0–3 Nurses, 0–3 Cops, 0–3 Detectives, 0–3 Snipers (1–5 bullets each), 0–2 Jesters. Anyone left over is a Villager.
 
 ## How a round works
 1. **Night** — Mafia, Nurse and Cop make their picks on their phones. The night ends as soon as everyone has chosen (or when the optional timer runs out, or the host ends it).
