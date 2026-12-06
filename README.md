@@ -5,7 +5,7 @@ An online Mafia party game for phones. One person hosts, everyone else joins wit
 ## Roles
 - **🔪 Mafia** — each night, the Mafia agree on one player to kill.
 - **💉 Nurse** — each night, chooses one player to save from any attack (Mafia or Sniper).
-- **🕵️ Cop** — each night, investigates one player and privately learns if they're Mafia.
+- **🕵️ Cop** — each night, investigates one player and privately learns if they're Mafia. With the lobby option **Cop checks two people**, the Cop instead picks two players and only learns whether at least one of them is Mafia, not which one.
 - **🔎 Detective** *(off by default)* — each night, follows one player and learns who that player visited (or that they stayed home). The Mafia visit their target, the Nurse visits who they save, the Cop and Detective visit who they check, and the Sniper visits who they shoot. Villagers and Jesters never leave home.
 - **🎯 Sniper** — on the Town's side with a limited number of bullets for the whole game. Each night they can shoot someone or hold fire. A bullet is used up even if the Nurse saves the target. The morning report only says who died, never whether the Mafia or the Sniper did it.
 - **🃏 Jester** — wins if the Town votes them out. The host chooses in the lobby whether that ends the game or everyone else keeps playing. Killed at night, they just lose.

@@ -256,7 +256,8 @@ function lobbyView() {
     <h3>Setup ${host ? '' : '<span class="muted small">— host decides</span>'}</h3>
     ${stepper('mafia', '🔪 Mafia', 'Agree on one kill each night', 1, 6)}
     ${stepper('nurse', '💉 Nurse', 'Saves one player each night', 0, 3)}
-    ${stepper('cop', '🕵️ Cop', 'Learns if someone is Mafia', 0, 3)}
+    ${stepper('cop', '🕵️ Cop', s.copPair ? 'Checks two people at once' : 'Learns if someone is Mafia', 0, 3)}
+    ${s.cop ? toggle('copPair', '　Cop checks two people', 'Picks two players and only learns if at least one is Mafia — not which') : ''}
     ${stepper('detective', '🔎 Detective', 'Learns who someone visited', 0, 3)}
     ${stepper('sniper', '🎯 Sniper', 'Town gunman with limited bullets', 0, 3)}
     ${s.sniper ? stepper('sniperBullets', '　Bullets per Sniper', 'Shots for the whole game', 1, 5) : ''}
@@ -435,12 +436,23 @@ function nightPanel() {
   }
 
   if (me.role === 'cop') {
+    const picks = n.myPicks || [];
+    const pair = state.settings.copPair;
     const checked = {};
-    for (const r of state.copResults || []) checked[r.id] = r.mafia ? 'Checked: MAFIA' : 'Checked: innocent';
+    for (const r of state.copResults || []) {
+      if (r.pair) r.ids.forEach((id, i) => (checked[id] = `With ${r.names[1 - i]}: ${r.mafia ? 'Mafia among them' : 'both innocent'}`));
+      else checked[r.id] = r.mafia ? 'Checked: MAFIA' : 'Checked: innocent';
+    }
     const grid = living.filter((t) => t.id !== me.id)
-      .map((t) => targetBtn(t, n.myPick === t.id, checked[t.id] || '', `pick('${t.id}')`)).join('');
-    return `<div class="card"><h3>Who will you investigate?</h3>
-      <p class="muted small">${n.myPick ? `Investigating <b>${esc(nameOf(n.myPick))}</b>. You’ll learn the result at dawn.` : 'You’ll find out whether they’re in the Mafia.'}</p>
+      .map((t) => targetBtn(t, picks.includes(t.id), checked[t.id] || '', `pick('${t.id}')`)).join('');
+    const names = picks.map((id) => `<b>${esc(nameOf(id))}</b>`);
+    let status;
+    if (!pair) status = picks.length ? `Investigating ${names[0]}. You’ll learn the result at dawn.` : 'You’ll find out whether they’re in the Mafia.';
+    else if (picks.length === 2) status = `Checking ${names[0]} and ${names[1]}. At dawn you’ll learn if at least one is Mafia — not which.`;
+    else if (picks.length === 1) status = `${names[0]} picked — <b style="color:var(--gold)">pick one more.</b>`;
+    else status = 'Pick <b>two</b> players. You’ll learn if at least one of them is Mafia, but not which one.';
+    return `<div class="card"><h3>${pair ? 'Which two will you investigate?' : 'Who will you investigate?'}</h3>
+      <p class="muted small">${status}</p>
       <div class="grid">${grid}</div></div>`;
   }
 
@@ -475,7 +487,9 @@ function nightPanel() {
 function spectateRole(role, emoji, picks = {}) {
   return state.players.filter((p) => p.role === role && p.alive).map((p) => {
     const t = picks[p.id];
-    const what = !t ? '<span class="muted">deciding…</span>' : t === 'hold' ? '<span class="muted">holding fire</span>' : esc(nameOf(t));
+    const empty = !t || (Array.isArray(t) && !t.length);
+    const what = empty ? '<span class="muted">deciding…</span>' : t === 'hold' ? '<span class="muted">holding fire</span>'
+      : esc([].concat(t).map(nameOf).join(' + '));
     return `<li><span>${emoji} ${esc(p.name)}</span><span>${what}</span></li>`;
   }).join('');
 }
@@ -498,6 +512,8 @@ window.holdFire = () => {
 
 window.pick = (id) => {
   const n = state.night || {};
+  if (state.me.role === 'cop' && state.settings.copPair) return act('pick', { id }); // server toggles each of the two
+  if (state.me.role === 'cop') return act('pick', { id: (n.myPicks || [])[0] === id ? null : id });
   act('pick', { id: n.myPick === id ? null : id });
 };
 
@@ -604,8 +620,8 @@ function copCard() {
   if (!res || !res.length || state.phase === 'over') return '';
   const mine = state.me.role === 'cop';
   return `<div class="card" style="margin-top:12px"><h3>🕵️ ${mine ? 'Your investigations' : 'Investigations'}</h3>
-    <ul class="results">${res.map((r) => `<li><span>Night ${r.round}: ${r.cop ? esc(r.cop) + ' → ' : ''}${esc(r.name)}</span>
-      <span class="${r.mafia ? 'guilty' : 'innocent'}">${r.mafia ? 'MAFIA' : 'Innocent'}</span></li>`).join('')}</ul></div>`;
+    <ul class="results">${res.map((r) => `<li><span>Night ${r.round}: ${r.cop ? esc(r.cop) + ' → ' : ''}${esc(r.pair ? r.names.join(' & ') : r.name)}</span>
+      <span class="${r.mafia ? 'guilty' : 'innocent'}">${r.pair ? (r.mafia ? 'At least one is MAFIA' : 'Both innocent') : r.mafia ? 'MAFIA' : 'Innocent'}</span></li>`).join('')}</ul></div>`;
 }
 
 function detCard() {

@@ -66,6 +66,7 @@ function createRoom() {
       mafia: 1,
       nurse: 1,
       cop: 1,
+      copPair: false, // Cop checks two people and only learns if at least one is Mafia
       detective: 0, // off by default
       sniper: 0,
       jester: 0,
@@ -155,7 +156,7 @@ function validateSetup(room) {
   if (n < MIN_PLAYERS) return `Need at least ${MIN_PLAYERS} players.`;
   if (s.mafia < 1) return 'Need at least 1 Mafia.';
   if (s.mafia * 2 >= n) return `Too many Mafia for ${n} players — they must be fewer than half.`;
-  const special = s.mafia + s.nurse + s.cop + s.sniper + s.jester;
+  const special = s.mafia + s.nurse + s.cop + s.detective + s.sniper + s.jester;
   if (special > n) return `Those roles need ${special} players — you have ${n}.`;
   return null;
 }
@@ -218,7 +219,8 @@ function nightReady(room) {
   if (mafiaTarget(room, false) === undefined) return false;
   const n = room.night;
   if (livingRole(room, 'nurse').some((p) => !n.nurse[p.id])) return false;
-  if (livingRole(room, 'cop').some((p) => !n.cop[p.id])) return false;
+  const copNeeds = room.settings.copPair ? 2 : 1;
+  if (livingRole(room, 'cop').some((p) => (n.cop[p.id] || []).length < copNeeds)) return false;
   if (livingRole(room, 'detective').some((p) => !n.detective[p.id])) return false;
   if (livingRole(room, 'sniper').some((p) => p.bullets > 0 && !n.sniper[p.id])) return false;
   return true;
@@ -238,26 +240,34 @@ function resolveNight(room, force) {
   }
 
   for (const cop of livingRole(room, 'cop')) {
-    const t = findP(room, n.cop[cop.id]);
-    if (t) cop.copResults.push({ round: room.round, id: t.id, name: t.name, mafia: t.role === 'mafia' });
+    const picks = (n.cop[cop.id] || []).map((id) => findP(room, id)).filter(Boolean);
+    if (room.settings.copPair) {
+      // Paired check: only learns whether at least one of the two is Mafia — not which.
+      if (picks.length === 2)
+        cop.copResults.push({ round: room.round, pair: true, ids: picks.map((t) => t.id), names: picks.map((t) => t.name),
+          mafia: picks.some((t) => t.role === 'mafia') });
+    } else if (picks[0]) {
+      const t = picks[0];
+      cop.copResults.push({ round: room.round, id: t.id, name: t.name, mafia: t.role === 'mafia' });
+    }
   }
 
   // Detectives learn who the person they followed visited tonight.
   // A "visit" is any night action aimed at someone: a Mafia pick, a save, an investigation, a follow, or a shot.
-  const visitOf = (q) => {
-    if (!q.alive) return null;
-    if (q.role === 'mafia') return n.mafia[q.id] || null;
-    if (q.role === 'nurse') return n.nurse[q.id] || null;
-    if (q.role === 'cop') return n.cop[q.id] || null;
-    if (q.role === 'detective') return n.detective[q.id] || null;
-    if (q.role === 'sniper') return q.bullets > 0 && n.sniper[q.id] && n.sniper[q.id] !== 'hold' ? n.sniper[q.id] : null;
-    return null;
+  const visitsOf = (q) => {
+    if (!q.alive) return [];
+    if (q.role === 'mafia') return [n.mafia[q.id]];
+    if (q.role === 'nurse') return [n.nurse[q.id]];
+    if (q.role === 'cop') return n.cop[q.id] || []; // a paired Cop visits both people
+    if (q.role === 'detective') return [n.detective[q.id]];
+    if (q.role === 'sniper') return q.bullets > 0 && n.sniper[q.id] !== 'hold' ? [n.sniper[q.id]] : [];
+    return [];
   };
   for (const det of livingRole(room, 'detective')) {
     const t = findP(room, n.detective[det.id]);
     if (!t) continue;
-    const v = findP(room, visitOf(t));
-    det.detResults.push({ round: room.round, id: t.id, name: t.name, visited: v ? v.name : null });
+    const names = visitsOf(t).map((id) => findP(room, id)).filter(Boolean).map((v) => v.name);
+    det.detResults.push({ round: room.round, id: t.id, name: t.name, visited: names.length ? names.join(' and ') : null });
   }
 
   const attacks = []; // { target, by }
@@ -431,7 +441,7 @@ function handleAction(room, p, a) {
       for (const [k, [lo, hi]] of Object.entries(ROLE_LIMITS))
         if (k in x) s[k] = Math.max(lo, Math.min(hi, parseInt(x[k], 10) || 0));
       if ('sniperBullets' in x) s.sniperBullets = Math.max(1, Math.min(5, parseInt(x.sniperBullets, 10) || 1));
-      for (const k of ['revealRoles', 'deadSeeRoles', 'nurseSelf', 'nurseRepeat', 'jesterEndsGame'])
+      for (const k of ['revealRoles', 'deadSeeRoles', 'nurseSelf', 'nurseRepeat', 'jesterEndsGame', 'copPair'])
         if (k in x) s[k] = !!x[k];
       for (const k of ['nightSeconds', 'daySeconds'])
         if (k in x) s[k] = Math.max(0, Math.min(1800, parseInt(x[k], 10) || 0));
@@ -474,8 +484,11 @@ function handleAction(room, p, a) {
         else delete room.night.nurse[p.id];
       } else if (p.role === 'cop') {
         if (t && t.id === p.id) return 'You already know you’re innocent.';
-        if (t) room.night.cop[p.id] = t.id;
-        else delete room.night.cop[p.id];
+        const cur = room.night.cop[p.id] || [];
+        if (!t) delete room.night.cop[p.id];
+        else if (!room.settings.copPair) room.night.cop[p.id] = [t.id];
+        else if (cur.includes(t.id)) room.night.cop[p.id] = cur.filter((id) => id !== t.id); // tap again to unpick
+        else room.night.cop[p.id] = [...cur, t.id].slice(-2); // picking a third swaps out the oldest
       } else if (p.role === 'detective') {
         if (t && t.id === p.id) return 'You can’t follow yourself.';
         if (t) room.night.detective[p.id] = t.id;
@@ -583,7 +596,7 @@ function view(room, p) {
       night.myPick = n.nurse[p.id] || null;
       if (!room.settings.nurseRepeat) night.lastSave = p.lastSave;
     }
-    if (p.role === 'cop') night.myPick = n.cop[p.id] || null;
+    if (p.role === 'cop') night.myPicks = n.cop[p.id] || [];
     if (p.role === 'sniper') night.myPick = n.sniper[p.id] || null;
     if (p.role === 'detective') night.myPick = n.detective[p.id] || null;
     if (seeAll) {

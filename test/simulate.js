@@ -7,6 +7,12 @@ const { server, rooms } = require('../server');
 let BASE;
 const assert = (c, m) => { if (!c) throw new Error('Assertion failed: ' + m); };
 
+function shuffleArr(a) {
+  a = a.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
 function post(path, body) {
   return fetch(BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     .then(async (r) => ({ status: r.status, ...(await r.json()) }));
@@ -67,13 +73,15 @@ async function playGame(names, settings, strategy) {
     if (roleOf(p) === 'sniper') assert(p.state.me.bullets === (settings.sniperBullets || 1), 'sniper bullets');
 
   const detCheck = [];
+  const copCheck = [];
   let guard = 0;
   while (room.phase !== 'over' && guard++ < 30) {
     if (room.phase === 'night') {
       const alive = players.filter((p) => room.players.find((q) => q.id === p.id).alive);
       const town = alive.filter((p) => roleOf(p) !== 'mafia');
       const target = strategy.mafiaTarget(town, alive, roleOf);
-      for (const p of alive) {
+      const order = [...alive.filter((p) => roleOf(p) === 'cop'), ...alive.filter((p) => roleOf(p) !== 'cop')];
+      for (const p of order) {
         const r = roleOf(p);
         if (r === 'mafia') await act(p, 'pick', { id: target.id });
         if (r === 'nurse') {
@@ -84,8 +92,18 @@ async function playGame(names, settings, strategy) {
           assert(res.ok, 'nurse pick: ' + res.error);
         }
         if (r === 'cop') {
-          const others = alive.filter((q) => q.id !== p.id);
-          await act(p, 'pick', { id: others[Math.floor(Math.random() * others.length)].id });
+          const others = shuffleArr(alive.filter((q) => q.id !== p.id));
+          const n = settings.copPair ? 2 : 1;
+          if (settings.copPair) {
+            // Pick one, try a third to check the oldest gets swapped out, then settle on two.
+            await act(p, 'pick', { id: others[0].id });
+            if (others[2]) await act(p, 'pick', { id: others[2].id });
+            if (others[2]) await act(p, 'pick', { id: others[2].id }); // tap again = unpick
+            const mid = room.night.cop[p.id];
+            assert(mid.length === 1 && mid[0] === others[0].id, 'cop toggle: ' + JSON.stringify(mid));
+          }
+          for (const t of others.slice(settings.copPair ? 1 : 0, n)) await act(p, 'pick', { id: t.id });
+          copCheck.push({ cop: p, targets: others.slice(0, n) });
         }
         if (r === 'detective') {
           // Follow a Mafia member: they should be seen visiting the Mafia's target.
@@ -102,6 +120,15 @@ async function playGame(names, settings, strategy) {
       }
       await wait();
       assert(room.phase !== 'night', 'night resolved once everyone acted');
+      for (const c of copCheck.splice(0)) {
+        const cp = room.players.find((q) => q.id === c.cop.id);
+        const last = cp.copResults[cp.copResults.length - 1];
+        const expect = c.targets.some((t) => roleOf(t) === 'mafia');
+        assert(last && last.round === room.round - (room.phase === 'night' ? 1 : 0) && last.mafia === expect, 'cop result correct');
+        if (settings.copPair) assert(last.pair && last.names.length === 2 && !('id' in last), 'paired result hides which');
+        const view = c.cop.state.copResults || [];
+        assert(view.length === cp.copResults.length, 'cop sees their results');
+      }
       for (const c of detCheck.splice(0)) {
         const d = room.players.find((q) => q.id === c.det.id);
         const last = d.detResults[d.detResults.length - 1];
@@ -217,6 +244,15 @@ async function playGame(names, settings, strategy) {
     check: (room) => assert(room.players.some((p) => p.detResults.length), 'detectives got results'),
   });
   show('Game 3c (detectives)', g3c);
+
+  // 3d. Paired Cop: checks two players and learns only whether at least one is Mafia.
+  const g3d = await playGame(names, { mafia: 2, nurse: 1, cop: 2, copPair: true, detective: 1, sniper: 0, jester: 0 }, {
+    mafiaTarget: (town) => town[town.length - 1],
+    nurse: (opts) => opts[0],
+    dayTarget: (alive, roleOf) => alive.find((p) => roleOf(p) === 'mafia'),
+    check: (room) => assert(room.players.some((p) => p.copResults.some((r) => r.pair)), 'paired cop results'),
+  });
+  show('Game 3d (paired cop)', g3d);
 
   // 4. Every optional role off: just Mafia vs Villagers.
   const g4 = await playGame(names.slice(0, 5), { mafia: 1, nurse: 0, cop: 0, sniper: 0, jester: 0 }, {
